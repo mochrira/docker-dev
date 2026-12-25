@@ -1,0 +1,119 @@
+FROM mochrira/dev:8.3-fpm-alpine3.21
+
+USER root
+
+# ---------------------------------------------------------------------------
+# Snuffleupagus 0.15.0
+# ---------------------------------------------------------------------------
+RUN set -eux; \
+    apk add --no-cache --virtual .build-deps \
+        $PHPIZE_DEPS \
+        coreutils; \
+    cd /tmp; \
+    wget https://github.com/jvoisin/snuffleupagus/archive/refs/tags/v0.15.0.zip -O snuffleupagus.zip; \
+    echo "6632aaa44e568c6190571c25288cbd1b87198d20a4dfa8749931601ecb4b4bf651947fc2a072279b7220d8bec3b60580 /tmp/snuffleupagus.zip" | sha384sum -c; \
+    unzip -d /tmp /tmp/snuffleupagus.zip; \
+    docker-php-ext-configure /tmp/snuffleupagus-0.15.0/src --enable-snuffleupagus; \
+    docker-php-ext-install /tmp/snuffleupagus-0.15.0/src; \
+    rm -f /usr/local/etc/php/conf.d/docker-php-ext-snuffleupagus.ini; \
+    apk del --no-network .build-deps; \
+    rm -rf /tmp/* /var/cache/apk/* /usr/local/lib/*.la
+
+# ---------------------------------------------------------------------------
+# ModSecurity 2.9.7 + OWASP CRS 3.3.5
+# ---------------------------------------------------------------------------
+RUN set -eux; \
+    apk add --no-cache --virtual .build-deps \
+        build-base autoconf automake libtool bison flex coreutils \
+        apache2-dev pcre-dev libxml2-dev yajl-dev curl-dev zlib-dev linux-headers; \
+    apk add --no-cache pcre libxml2 yajl libcurl zlib; \
+    cd /tmp; \
+    wget https://github.com/owasp-modsecurity/ModSecurity/archive/refs/tags/v2.9.7.tar.gz; \
+    echo "981daafcfef8b1ea9638ed4ccdf5951b3114264c16db5479318026ef74617b723227b8b95732bedf5c98f33faaf7539c /tmp/v2.9.7.tar.gz" | sha384sum -c; \
+    tar xzf v2.9.7.tar.gz; \
+    cd ModSecurity-2.9.7; \
+    ./autogen.sh; \
+    ./configure --with-apxs=/usr/bin/apxs; \
+    make -j"$(nproc)"; \
+    install -m 0755 apache2/.libs/mod_security2.so /usr/lib/apache2/mod_security2.so; \
+    mkdir -p /etc/modsecurity/crs /etc/modsecurity/rules /usr/share/modsecurity-crs; \
+    cp modsecurity.conf-recommended /etc/modsecurity/modsecurity.conf-recommended; \
+    cp modsecurity.conf-recommended /etc/modsecurity/modsecurity.conf; \
+    cp unicode.mapping /etc/modsecurity/unicode.mapping; \
+    sed -i 's/^SecRuleEngine .*/SecRuleEngine On/' /etc/modsecurity/modsecurity.conf; \
+    sed -i 's|^SecAuditLog .*|SecAuditLog /var/log/apache2/modsec_audit.log|' /etc/modsecurity/modsecurity.conf; \
+    cd /tmp; \
+    wget https://github.com/coreruleset/coreruleset/archive/refs/tags/v3.3.5.tar.gz; \
+    echo "ab1d20d58dd4e280d8a0f6d8ae2b63e39473d0f89228ab50e1f4b56cc35e7345e56e0870668b64521b944a884104870d /tmp/v3.3.5.tar.gz" | sha384sum -c; \
+    tar xzf v3.3.5.tar.gz; \
+    cd coreruleset-3.3.5; \
+    cp -r rules /usr/share/modsecurity-crs/; \
+    cp -r util /usr/share/modsecurity-crs/; \
+    cp crs-setup.conf.example /etc/modsecurity/crs/crs-setup.conf; \
+    cp rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf.example /etc/modsecurity/crs/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf; \
+    cp rules/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf.example /etc/modsecurity/crs/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf; \
+    printf '%s\n' \
+        'Include /etc/modsecurity/crs/crs-setup.conf' \
+        'IncludeOptional /etc/modsecurity/crs/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf' \
+        'Include /usr/share/modsecurity-crs/rules/*.conf' \
+        'IncludeOptional /etc/modsecurity/crs/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf' \
+        > /usr/share/modsecurity-crs/owasp-crs.load; \
+    printf '%s\n' \
+        'LoadModule unique_id_module modules/mod_unique_id.so' \
+        'LoadModule security2_module modules/mod_security2.so' \
+        '<IfModule security2_module>' \
+        '    IncludeOptional /etc/modsecurity/*.conf' \
+        '    IncludeOptional /usr/share/modsecurity-crs/*.load' \
+        '    IncludeOptional /etc/modsecurity/rules/*.conf' \
+        '</IfModule>' \
+        > /etc/apache2/conf.d/security2.conf; \
+    chgrp apache /var/log/apache2; \
+    chmod 0750 /var/log/apache2; \
+    touch /var/log/apache2/modsec_audit.log; \
+    chown apache:apache /var/log/apache2/modsec_audit.log; \
+    chmod 0640 /var/log/apache2/modsec_audit.log; \
+    apk del --no-network .build-deps; \
+    rm -rf /tmp/* /var/cache/apk/*
+
+# ---------------------------------------------------------------------------
+# Snuffleupagus runtime configuration
+# ---------------------------------------------------------------------------
+RUN set -eux; \
+    mkdir -p /etc/snuffleupagus/rules /etc/snuffleupagus/8.3/cli /etc/snuffleupagus/8.3/fpm \
+        /etc/php/8.3/cli/conf.d /etc/php/8.3/fpm/conf.d; \
+    chmod 0755 /etc/snuffleupagus /etc/snuffleupagus/rules /etc/snuffleupagus/8.3 /etc/snuffleupagus/8.3/cli /etc/snuffleupagus/8.3/fpm; \
+    ln -sfn ../../rules/99-global.rules /etc/snuffleupagus/8.3/cli/99-global.rules; \
+    ln -sfn ../../rules/99-global.rules /etc/snuffleupagus/8.3/fpm/99-global.rules; \
+    printf '%s\n' \
+        'extension=snuffleupagus.so' \
+        'sp.configuration_file=/etc/snuffleupagus/8.3/cli/*.rules' \
+        'sp.allow_broken_configuration=off' \
+        > /etc/php/8.3/cli/conf.d/snuffleupagus.ini; \
+    printf '%s\n' \
+        'extension=snuffleupagus.so' \
+        'sp.configuration_file=/etc/snuffleupagus/8.3/fpm/*.rules' \
+        'sp.allow_broken_configuration=off' \
+        > /etc/php/8.3/fpm/conf.d/snuffleupagus.ini; \
+    chmod 0644 /etc/php/8.3/cli/conf.d/snuffleupagus.ini /etc/php/8.3/fpm/conf.d/snuffleupagus.ini
+
+COPY httpd.conf /etc/apache2/httpd.conf
+COPY supervisor.ini /etc/supervisor.d/default.ini
+COPY 99-global.rules /etc/snuffleupagus/rules/99-global.rules
+COPY rules_generator.php /utils/rules_generator.php
+COPY entrypoint.sh /entrypoint.sh
+
+RUN set -eux; \
+    chmod 0644 /etc/snuffleupagus/rules/99-global.rules; \
+    chmod 0755 /utils/rules_generator.php; \
+    mkdir -p /workspace/www; \
+    php /utils/rules_generator.php \
+        --php-version=8.3 \
+        --sapi-name=cli,fpm \
+        --rules-dir=/etc/snuffleupagus/rules \
+        --base-dir=/etc/snuffleupagus \
+        /workspace/www
+
+
+ENV PHP_INI_SCAN_DIR=/usr/local/etc/php/conf.d:/etc/php/8.3/cli/conf.d
+
+USER devuser

@@ -10,7 +10,7 @@ RUN addgroup -g 1000 devuser && adduser -G devuser -u 1000 -D devuser \
     && chmod 0440 /etc/sudoers.d/devuser
 
 # Build time packages and tools
-# Everything that compiles (PHP extensions, ImageMagick, imagick, Snuffleupagus)
+# Everything that compiles (PHP extensions, ImageMagick, imagick)
 # lives in this single layer: `apk del` only reclaims space when it runs in the
 # same RUN that installed the packages, so the build-only packages must never
 # leave this RUN.
@@ -67,13 +67,6 @@ RUN set -eux; \
     rm -rf imagick-master* master.zip; \
     rm -rf /tmp/pear; \
     \
-    wget https://github.com/jvoisin/snuffleupagus/archive/refs/tags/v0.14.0.zip -O snuffleupagus.zip; \
-    echo "d9e01c349d24f2d257d2dc09c8029c2aa19ef2d5a1d3104ace8dc084415ab1ffba45ed628a1b8004359ec3167b9186d6 /tmp/snuffleupagus.zip" | sha384sum -c; \
-    unzip -d /tmp /tmp/snuffleupagus.zip; \
-    docker-php-ext-configure /tmp/snuffleupagus-0.14.0/src --enable-snuffleupagus; \
-    docker-php-ext-install /tmp/snuffleupagus-0.14.0/src; \
-    mkdir -p /usr/local/etc/snuffleupagus; \
-    \
     apk del --no-network .build-deps; \
     rm -rf /tmp/* /var/cache/apk/* /usr/local/lib/*.la
 
@@ -102,6 +95,8 @@ COPY httpd.conf /etc/apache2/httpd.conf
 COPY supervisor.ini /etc/supervisor.d/default.ini
 COPY snuffleupagus.ini /usr/local/etc/php/conf.d/docker-php-ext-snuffleupagus.ini
 COPY entrypoint.sh /entrypoint.sh
+COPY utils /utils
+RUN chmod 0755 /utils/*.sh
 
 USER devuser
 WORKDIR /workspace

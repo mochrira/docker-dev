@@ -1,0 +1,17 @@
+name: docker_dev_secure_84
+services:
+  backend:
+    container_name: docker_dev_secure_84
+    image: mochrira/dev:8.4-fpm-secure-alpine3.21
+    build:
+      context: ./
+      dockerfile: dockerfile
+    environment:
+      - NG_INSTALL=NO
+      - NG_VERSION=17
+    volumes:
+      - ./examples/www:/workspace/www
+      - ./examples/rules/modsecurity.conf:/etc/modsecurity/rules/10-workspace.conf
+      - ./examples/rules/snuffleupagus.rules:/etc/snuffleupagus/8.4/fpm/10-workspace.rules
+    ports:
+      - 8082:80
